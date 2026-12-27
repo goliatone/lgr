@@ -13,14 +13,18 @@ import (
 )
 
 func init() {
+	addExecFlags(execCmd)
 	rootCmd.AddCommand(execCmd)
+}
 
+func addExecFlags(cmd *cobra.Command) {
+	cmd.Flags().StringArray("env", nil, "set KEY=VALUE for the child process (repeatable)")
 }
 
 const defaultExecHeading = "executing"
 
 var execCmd = &cobra.Command{
-	Use:     "exec [text|stdin]",
+	Use:     "exec [heading] -- command [args...]",
 	Aliases: []string{"cmd"},
 	Short:   "Execute command and show either success or failure notice",
 	Long: `Execute command and show either success or failure notice.
@@ -29,17 +33,13 @@ print a success message, any other exit code will print a
 failure message.
 	`,
 	Example: `
-  lgr exec 'This is a successful message'
+  lgr exec --env CLDR_CORE_DIR="./data" -- go generate ./...
 	`,
-	Args: cobra.MinimumNArgs(0),
-	Run: func(cmd *cobra.Command, args []string) {
-		heading, args := getCmdArgs(os.Args[2:], args)
-
-		label := heading + ": " + strings.Join(args, " ")
-
-		name, params := makeExecParams(args)
-		run := exec.Command(name, params...)
-		run.Env = os.Environ()
+	RunE: func(cmd *cobra.Command, args []string) error {
+		label, run, err := prepareExec(cmd, args)
+		if err != nil {
+			return err
+		}
 
 		var out bytes.Buffer
 		run.Stdout = &out
@@ -55,7 +55,7 @@ failure message.
 
 		widget.Start()
 
-		err := run.Run()
+		err = run.Run()
 
 		if err != nil {
 			widget.Stop()
@@ -79,7 +79,7 @@ failure message.
 		content := indentOutput(out.String(), opts.ShortHeading)
 
 		if content == "" {
-			return
+			return nil
 		}
 
 		opts.
@@ -87,28 +87,33 @@ failure message.
 			WithHeadingSuffix("")
 
 		handleInput("info", []string{content})
+		return nil
 	},
 }
 
-func getCmdArgs(o, c []string) (string, []string) {
+func prepareExec(cmd *cobra.Command, args []string) (string, *exec.Cmd, error) {
+	heading := defaultExecHeading
+	if dash := cmd.ArgsLenAtDash(); dash > 0 {
+		heading = strings.Join(args[:dash], " ")
+		args = args[dash:]
+	}
+	if len(args) == 0 {
+		return "", nil, fmt.Errorf("exec requires a command")
+	}
 
-	for i := len(o) - 1; i >= 0; i-- {
-		arg := o[i]
-		if arg == "--" {
-
-			if i == 0 {
-				return defaultExecHeading, o[i+1:]
-			}
-			r := o[i+1:]
-			return strings.Join(c[0:len(r)], " "), r
+	env, err := cmd.Flags().GetStringArray("env")
+	if err != nil {
+		return "", nil, err
+	}
+	for _, entry := range env {
+		if strings.IndexByte(entry, '=') <= 0 {
+			return "", nil, fmt.Errorf("--env requires KEY=VALUE")
 		}
 	}
 
-	return defaultExecHeading, c
-}
-
-func makeExecParams(args []string) (string, []string) {
-	return args[0], args[1:]
+	run := exec.Command(args[0], args[1:]...)
+	run.Env = append(os.Environ(), env...)
+	return heading + ": " + strings.Join(args, " "), run, nil
 }
 
 func indentOutput(input string, short bool) string {
