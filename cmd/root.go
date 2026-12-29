@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -239,13 +240,15 @@ func handleLogStream(args []string) error {
 }
 
 func handleInput(level string, args []string) error {
-	var scanner *bufio.Scanner
 	stat, _ := os.Stdin.Stat()
 	if (stat.Mode() & os.ModeCharDevice) == 0 {
-		scanner = bufio.NewScanner(os.Stdin)
-	} else {
-		scanner = bufio.NewScanner(strings.NewReader(getBody(args)))
+		return handleReader(level, os.Stdin, errorExitCode)
 	}
+	return handleReader(level, strings.NewReader(getBody(args)), errorExitCode)
+}
+
+func handleReader(level string, input io.Reader, exitCode int) error {
+	scanner := bufio.NewScanner(input)
 	scanner.Buffer([]byte{}, opts.MaxBufferSize*1024*1024)
 
 	opts.Level = level
@@ -278,7 +281,7 @@ func handleInput(level string, args []string) error {
 	// opts.Writer.Write([]byte(footer))
 
 	if opts.Level == "fatal" {
-		os.Exit(errorExitCode)
+		os.Exit(exitCode)
 	}
 
 	return nil

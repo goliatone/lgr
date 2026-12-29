@@ -150,6 +150,7 @@ func mockStdin(t *testing.T, input string) (*os.File, func(), error) {
 	}
 
 	return tmpf, func() {
+		tmpf.Close()
 		os.Remove(tmpf.Name())
 	}, nil
 }
